@@ -1,13 +1,5 @@
 version: 2.1
 
-# `run-weekly-security` はCircleCI Scheduled Pipeline（Project Settings/API側で
-# 週次cronトリガーを設定し、このパラメータをtrueで渡す）専用のスイッチ。
-# 通常のpush/PR起点のパイプラインでは既定のfalseのまま。
-parameters:
-  run-weekly-security:
-    type: boolean
-    default: false
-
 executors:
   rust-executor:
     docker:
@@ -139,28 +131,9 @@ jobs:
           command: |
             cargo llvm-cov --lib --locked --fail-under-lines 80 --summary-only
 
-  audit:
-    executor: rust-executor
-    steps:
-      - checkout
-      - run:
-          name: "Install cargo-audit"
-          command: |
-            if ! command -v cargo-audit >/dev/null 2>&1; then
-              cargo install cargo-audit --locked
-            fi
-      - run:
-          name: "cargo audit (NFR2.6, 既知脆弱性があればブロック)"
-          command: cargo audit
-
   deny:
     executor: rust-executor
-    # `advisories`はRustSec脆弱性DBを見るため`audit`と同じ理由（DB更新に伴う非決定性・
-    # 通常CIをブロックしたくない）で既定から外す。週次ワークフローでのみ`advisories`も含めて実行する。
-    parameters:
-      checks:
-        type: string
-        default: "bans licenses sources"
+    # `advisories` は RustSec DB の更新で結果が変わるため、ここでは見ない（週次の .circleci/weekly-security.yml で見る）。
     steps:
       - checkout
       - run:
@@ -170,12 +143,11 @@ jobs:
               cargo install cargo-deny --locked
             fi
       - run:
-          name: "cargo deny check <<parameters.checks>> (NFR2.7)"
-          command: cargo deny check <<parameters.checks>>
+          name: "cargo deny check bans licenses sources (NFR2.7)"
+          command: cargo deny check bans licenses sources
 
 workflows:
   build-and-test:
-    unless: << pipeline.parameters.run-weekly-security >>
     jobs:
       - commitlint:
           filters:
@@ -187,17 +159,7 @@ workflows:
       - coverage
       - deny
 
-  # NFR2.6/2.7: 既知脆弱性チェック（cargo audit / cargo deny advisories）はRustSec DBの
-  # 更新に依存し非決定的なため、通常のpush/PR CIをブロックせず週次で実行する。
-  # トリガーはCircleCI Project Settings（またはAPI）のScheduled Pipelineで
-  # `run-weekly-security: true` パラメータを渡して設定する（config.yml側の設定は不要）。
-  weekly-security:
-    when: << pipeline.parameters.run-weekly-security >>
-    jobs:
-      - audit
-      - deny:
-          name: deny-advisories
-          checks: "advisories"
+# 既知脆弱性の週次検査（cargo audit / cargo deny の advisories）は .circleci/weekly-security.yml にある。
 
 # リリース（main への push で、semantic-release が Conventional Commits から次バージョンを決め、
 # クロスプラットフォームのリリースバイナリをビルドし、vX.Y.Z タグ付きの GitHub Release を作成して
