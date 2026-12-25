@@ -1,0 +1,48 @@
+version: 2.1
+
+# 既知脆弱性の週次検査（NFR2.6/2.7）。main を対象に、cargo audit と cargo deny の advisories を実行する。
+# RustSec DB の更新で結果が変わるため、push / PR の CI（config.yml）はブロックせず、ここで検査する。
+#
+# 起動は hideokamoto/circleci-infra の projects/cwsweep/main.tf（pipeline "weekly-security" と
+# schedule trigger）で管理している。実行の曜日・時刻もそちらで変える。
+
+executors:
+  # config.yml の rust-executor と同じ版にそろえる（config はファイル間で共有できない）
+  rust-executor:
+    docker:
+      - image: cimg/rust:1.99.0
+
+jobs:
+  audit:
+    executor: rust-executor
+    steps:
+      - checkout
+      - run:
+          name: "Install cargo-audit"
+          command: |
+            if ! command -v cargo-audit >/dev/null 2>&1; then
+              cargo install cargo-audit --locked
+            fi
+      - run:
+          name: "cargo audit (NFR2.6, 既知脆弱性があればブロック)"
+          command: cargo audit
+
+  deny-advisories:
+    executor: rust-executor
+    steps:
+      - checkout
+      - run:
+          name: "Install cargo-deny"
+          command: |
+            if ! command -v cargo-deny >/dev/null 2>&1; then
+              cargo install cargo-deny --locked
+            fi
+      - run:
+          name: "cargo deny check advisories (NFR2.7)"
+          command: cargo deny check advisories
+
+workflows:
+  weekly-security:
+    jobs:
+      - audit
+      - deny-advisories
